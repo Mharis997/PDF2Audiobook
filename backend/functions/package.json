@@ -9,10 +9,11 @@
   "scripts": {
     "build": "tsc",
     "test": "vitest run",
-    "test:emulator": "firebase emulators:exec --only firestore,auth --project demo-pdfaudio \"vitest run\""
+    "test:emulator": "firebase emulators:exec --only firestore,auth --project demo-pdfaudio \"vitest run --no-file-parallelism\""
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.15.0",
+    "@googleapis/androidpublisher": "^42.3.1",
     "firebase-admin": "^14.5.1",
     "firebase-functions": "^7.4.0"
   },
