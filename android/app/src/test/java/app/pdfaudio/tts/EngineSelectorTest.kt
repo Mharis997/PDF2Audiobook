@@ -19,14 +19,16 @@ import java.io.IOException
 class EngineSelectorTest {
     @get:Rule val tmp = TemporaryFolder()
 
-    private class FakeEngine(override val kind: EngineKind) : TtsEngine {
+    private class FakeEngine(override val kind: EngineKind, val voiceList: List<Voice> = emptyList()) : TtsEngine {
         var closed = false
-        override suspend fun voices() = emptyList<Voice>()
+        override suspend fun voices() = voiceList
         override suspend fun synthesizeToWav(text: String, voice: Voice, out: File) {}
         override fun close() { closed = true }
     }
 
-    private val system = FakeEngine(EngineKind.SYSTEM)
+    private val sysFr = Voice("system:fr-fr-x-abc", "fr-fr-x-abc", AppLanguage.FR, EngineKind.SYSTEM)
+    private val sysEn = Voice("system:en-us-x-abc", "en-us-x-abc", AppLanguage.EN, EngineKind.SYSTEM)
+    private val system = FakeEngine(EngineKind.SYSTEM, listOf(sysEn, sysFr))
     private val kokoro = FakeEngine(EngineKind.KOKORO)
     private var benchmarks = 0
 
@@ -84,5 +86,22 @@ class EngineSelectorTest {
         s.engineFor(AppLanguage.ES)
         assertEquals(2, made.size)
         assertEquals(listOf(true, false), made.map { it.closed })
+    }
+
+    @Test fun kokoroVoiceFallsBackToSystemVoiceOfSameLanguage() = runTest {
+        val (s, _) = selector(pack = PackState.NotInstalled)
+        val siwis = Voice("kokoro:ff_siwis", "ff_siwis", AppLanguage.FR, EngineKind.KOKORO)
+        assertEquals(system to sysFr, resolveEngine(siwis, s, system))
+    }
+
+    @Test fun kokoroVoiceUsesKokoroWhenAvailable() = runTest {
+        val (s, _) = selector()
+        val siwis = Voice("kokoro:ff_siwis", "ff_siwis", AppLanguage.FR, EngineKind.KOKORO)
+        assertEquals(kokoro to siwis, resolveEngine(siwis, s, system))
+    }
+
+    @Test fun systemVoiceUsesSystemEngine() = runTest {
+        val (s, _) = selector()
+        assertEquals(system to sysEn, resolveEngine(sysEn, s, system))
     }
 }

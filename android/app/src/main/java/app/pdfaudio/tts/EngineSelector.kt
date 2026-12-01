@@ -41,6 +41,17 @@ class EngineSelector(
     }
 }
 
+/** The engine and voice to actually use: a Kokoro voice falls back to a system voice of the same language. */
+suspend fun resolveEngine(voice: Voice, selector: EngineSelector, system: TtsEngine): Pair<TtsEngine, Voice> {
+    if (voice.engine == EngineKind.SYSTEM) return system to voice
+    val (engine, _) = selector.engineFor(voice.language)
+    if (engine.kind == EngineKind.KOKORO) return engine to voice
+    val systemVoices = system.voices()
+    val fallback = systemVoices.firstOrNull { it.language == voice.language } ?: systemVoices.firstOrNull()
+        ?: throw java.io.IOException("No speech voice is installed on this phone")
+    return system to fallback
+}
+
 /** Default benchmark: one fixed 20-word sentence with the engine's first voice. */
 suspend fun kokoroBenchmark(engine: TtsEngine, cacheDir: File): Float {
     val voice = engine.voices().first()

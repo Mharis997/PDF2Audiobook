@@ -1,8 +1,15 @@
 package app.pdfaudio
 
 import android.app.Application
+import android.content.Context
+import androidx.work.Configuration
+import androidx.work.ListenableWorker
+import androidx.work.WorkerFactory
+import androidx.work.WorkerParameters
+import app.pdfaudio.audio.GenerationWorker
+import app.pdfaudio.tts.resolveEngine
 
-class PdfAudioApp : Application() {
+class PdfAudioApp : Application(), Configuration.Provider {
     lateinit var container: AppContainer
         private set
 
@@ -10,4 +17,15 @@ class PdfAudioApp : Application() {
         super.onCreate()
         container = AppContainer(this)
     }
+
+    override val workManagerConfiguration: Configuration
+        get() = Configuration.Builder().setWorkerFactory(object : WorkerFactory() {
+            override fun createWorker(appContext: Context, workerClassName: String, params: WorkerParameters): ListenableWorker? =
+                when (workerClassName) {
+                    GenerationWorker::class.java.name -> GenerationWorker(appContext, params, container.db.chunkDao()) { voice, _ ->
+                        resolveEngine(voice, container.engines, container.systemTts)
+                    }
+                    else -> null
+                }
+        }).build()
 }

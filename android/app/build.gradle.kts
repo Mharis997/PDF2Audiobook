@@ -58,11 +58,13 @@ dependencies {
     implementation(libs.datastore.preferences)
     implementation(libs.play.asset.delivery.ktx)
     implementation(libs.sherpa.onnx)
+    implementation(libs.work.runtime.ktx)
 
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core.ktx)
     testImplementation(libs.coroutines.test)
+    testImplementation(libs.work.testing)
 
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.androidx.test.ext.junit.ktx)
