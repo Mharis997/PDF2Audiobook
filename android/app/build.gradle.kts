@@ -27,6 +27,8 @@ android {
     }
 
     testOptions { unitTests.isIncludeAndroidResources = true }
+
+    assetPacks += ":voicepack"
 }
 
 dependencies {
@@ -46,6 +48,7 @@ dependencies {
     implementation(libs.room.ktx)
     ksp(libs.room.compiler)
     implementation(libs.datastore.preferences)
+    implementation(libs.play.asset.delivery.ktx)
 
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)

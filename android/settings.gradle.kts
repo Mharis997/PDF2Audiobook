@@ -13,4 +13,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "PdfAudio"
-include(":app")
+include(":app", ":voicepack")
