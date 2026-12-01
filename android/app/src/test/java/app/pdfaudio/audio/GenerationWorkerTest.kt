@@ -60,8 +60,8 @@ class GenerationWorkerTest {
         return TestListenableWorkerBuilder.from(context, GenerationWorker::class.java)
             .setInputData(GenerationWorker.input(jobId, textFile, voice, AppLanguage.EN))
             .setWorkerFactory(object : WorkerFactory() {
-                override fun createWorker(appContext: Context, workerClassName: String, params: WorkerParameters) =
-                    GenerationWorker(appContext, params, db.chunkDao()) { _, _ -> engine to voice }
+                override fun createWorker(appContext: Context, workerClassName: String, workerParameters: WorkerParameters) =
+                    GenerationWorker(appContext, workerParameters, db.chunkDao()) { _, _ -> engine to voice }
             })
             .setForegroundUpdater(object : ForegroundUpdater {
                 override fun setForegroundAsync(c: Context, id: UUID, info: ForegroundInfo): ListenableFuture<Void> {
@@ -72,7 +72,7 @@ class GenerationWorkerTest {
             .setProgressUpdater(object : ProgressUpdater {
                 override fun updateProgress(c: Context, id: UUID, data: androidx.work.Data): ListenableFuture<Void> = done()
             })
-            .build() as GenerationWorker
+            .build()
     }
 
     // WorkManager's updater interfaces declare a non-null ListenableFuture<Void>; Guava's is nullable.

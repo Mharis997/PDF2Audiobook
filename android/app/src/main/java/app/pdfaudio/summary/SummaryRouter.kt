@@ -1,0 +1,44 @@
+package app.pdfaudio.summary
+
+import app.pdfaudio.data.daos.SummaryDao
+import app.pdfaudio.data.entities.SummaryEntity
+import app.pdfaudio.data.entities.SummaryLength
+import app.pdfaudio.data.entities.SummarySource
+import app.pdfaudio.lang.AppLanguage
+import kotlinx.coroutines.CancellationException
+
+/** Local cache → on-device (when eligible) → cloud (with consent and a connection). */
+class SummaryRouter(
+    private val onDevice: OnDeviceModel,
+    private val cloud: Summarizer,
+    private val summaries: SummaryDao,
+    private val consent: suspend () -> Boolean,
+    private val isOnline: () -> Boolean,
+) : Summarizer {
+    override suspend fun summarize(text: String, docHash: String, length: SummaryLength, lang: AppLanguage): SummaryOutcome {
+        summaries.find(docHash, length)?.takeIf { it.language == lang.tag }?.let {
+            return SummaryOutcome.Ok(it.text, it.source, it.remoteId)
+        }
+        if (onDeviceEligible(text, length, lang)) {
+            val local = try {
+                if (onDevice.available(lang)) onDevice.summarize(text, lang).takeIf { it.isNotBlank() } else null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null // fall through to the cloud
+            }
+            if (local != null) return save(docHash, length, lang, SummaryOutcome.Ok(local, SummarySource.ON_DEVICE, null))
+        }
+        if (!consent()) return SummaryOutcome.NeedsConsent
+        if (!isOnline()) return SummaryOutcome.NeedsInternet
+        val out = cloud.summarize(text, docHash, length, lang)
+        return if (out is SummaryOutcome.Ok) save(docHash, length, lang, out) else out
+    }
+
+    private suspend fun save(docHash: String, length: SummaryLength, lang: AppLanguage, ok: SummaryOutcome.Ok): SummaryOutcome.Ok {
+        summaries.insert(
+            SummaryEntity(ok.remoteId ?: "local-$docHash-${length.name}-${lang.tag}", docHash, length, lang.tag, ok.text, ok.source, ok.remoteId, System.currentTimeMillis())
+        )
+        return ok
+    }
+}

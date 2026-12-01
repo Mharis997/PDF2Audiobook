@@ -4,6 +4,9 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
+// Firebase config is per developer and git-ignored; without it the app builds and cloud features say they aren't set up.
+if (file("google-services.json").exists()) apply(plugin = "com.google.gms.google-services")
+
 android {
     namespace = "app.pdfaudio"
     compileSdk {
@@ -66,6 +69,12 @@ dependencies {
     implementation(libs.media3.exoplayer)
     implementation(libs.media3.session)
     implementation(libs.media3.transformer)
+    implementation(libs.mlkit.genai.summarization)
+    implementation(platform(libs.firebase.bom))
+    implementation(libs.firebase.functions)
+    implementation(libs.firebase.auth)
+    implementation(libs.firebase.appcheck.playintegrity)
+    debugImplementation(libs.firebase.appcheck.debug)
 
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)

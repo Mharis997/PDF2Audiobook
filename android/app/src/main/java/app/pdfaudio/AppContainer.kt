@@ -9,7 +9,13 @@ import app.pdfaudio.lang.MlKitLanguageDetector
 import app.pdfaudio.ocr.MlKitOcrEngine
 import app.pdfaudio.pdf.DocumentReader
 import app.pdfaudio.pdf.PageRasterizer
+import app.pdfaudio.summary.CloudSummarizer
+import app.pdfaudio.summary.MlKitOnDeviceModel
+import app.pdfaudio.summary.SummaryRouter
+import app.pdfaudio.summary.firebaseCall
 import app.pdfaudio.ui.document.DocumentViewModel
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
@@ -42,6 +48,16 @@ class AppContainer(context: Context) {
     }
     val player by lazy { PlayerController(appContext, db.chunkDao(), settings) }
     val exporter by lazy { Exporter(appContext, db.chunkDao()) }
+    val summarizer by lazy {
+        val cm = appContext.getSystemService(ConnectivityManager::class.java)
+        SummaryRouter(
+            onDevice = MlKitOnDeviceModel(appContext),
+            cloud = CloudSummarizer { firebaseCall(appContext, "summarize", it) },
+            summaries = db.summaryDao(),
+            consent = { settings.cloudConsent.first() },
+            isOnline = { cm.getNetworkCapabilities(cm.activeNetwork)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true },
+        )
+    }
     val reader by lazy { DocumentReader(extractor, PageRasterizer(appContext)::render, MlKitOcrEngine(), MlKitLanguageDetector()) }
 
     fun documentViewModel(docId: String) = DocumentViewModel(

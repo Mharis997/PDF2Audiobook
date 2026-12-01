@@ -20,9 +20,9 @@ class PdfAudioApp : Application(), Configuration.Provider {
 
     override val workManagerConfiguration: Configuration
         get() = Configuration.Builder().setWorkerFactory(object : WorkerFactory() {
-            override fun createWorker(appContext: Context, workerClassName: String, params: WorkerParameters): ListenableWorker? =
+            override fun createWorker(appContext: Context, workerClassName: String, workerParameters: WorkerParameters): ListenableWorker? =
                 when (workerClassName) {
-                    GenerationWorker::class.java.name -> GenerationWorker(appContext, params, container.db.chunkDao()) { voice, _ ->
+                    GenerationWorker::class.java.name -> GenerationWorker(appContext, workerParameters, container.db.chunkDao()) { voice, _ ->
                         resolveEngine(voice, container.engines, container.systemTts)
                     }
                     else -> null
