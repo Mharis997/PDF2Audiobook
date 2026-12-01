@@ -1,1 +1,8 @@
 .superpowers/
+android/voicepack/src/main/assets/kokoro/
+backend/functions/node_modules/
+**/google-services.json
+local.properties
+build/
+.gradle/
+.kotlin/
