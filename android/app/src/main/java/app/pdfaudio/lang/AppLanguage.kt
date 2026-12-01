@@ -4,11 +4,11 @@ enum class OcrScript { LATIN, DEVANAGARI, JAPANESE, CHINESE }
 
 /**
  * Supported document languages.
- * [kokoroLang]: sherpa-onnx Kokoro `lang` value; null = no Kokoro support (system TTS);
- * "" = use the zh lexicon instead of espeak.
+ * [kokoroLang]: sherpa-onnx Kokoro `lang` (espeak voice); null = no Kokoro support (system TTS);
+ * "" = Chinese lexicon mode. Verified per language with sherpa-onnx 1.13.8.
  */
 enum class AppLanguage(val tag: String, val kokoroLang: String?, val ocrScript: OcrScript) {
-    EN("en", "en", OcrScript.LATIN),
+    EN("en", "en-us", OcrScript.LATIN),
     ES("es", "es", OcrScript.LATIN),
     FR("fr", "fr", OcrScript.LATIN),
     HI("hi", "hi", OcrScript.DEVANAGARI),

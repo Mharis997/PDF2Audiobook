@@ -63,5 +63,5 @@ class SystemTtsEngine(context: Context) : TtsEngine {
         }
     }
 
-    fun close() = tts.shutdown()
+    override fun close() = tts.shutdown()
 }

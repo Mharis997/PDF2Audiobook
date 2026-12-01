@@ -6,8 +6,8 @@ set -euo pipefail
 REPO="csukuangfj/kokoro-int8-multi-lang-v1_0"
 REV="57adb37fc0e8d4bd430cfc1b8f8c2294945b9af2"
 DEST="$(cd "$(dirname "$0")/.." && pwd)/android/voicepack/src/main/assets/kokoro"
-# Unused by the app: British-English lexicon (US lexicon + espeak cover it).
-SKIP_RE='^(\.gitattributes|README\.md|lexicon-gb-en\.txt)$'
+# Unused by the app: British-English lexicon (US lexicon + espeak cover it) and dict/ (ignored since sherpa-onnx 1.12.15).
+SKIP_RE='^(\.gitattributes|README\.md|lexicon-gb-en\.txt|dict/.*)$'
 
 sha() { if command -v sha256sum >/dev/null; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
 
