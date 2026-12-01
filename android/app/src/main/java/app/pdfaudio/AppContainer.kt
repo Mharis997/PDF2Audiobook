@@ -4,6 +4,16 @@ import android.content.Context
 import androidx.datastore.preferences.preferencesDataStore
 import androidx.room.Room
 import app.pdfaudio.audio.Exporter
+import app.pdfaudio.audio.enqueueGeneration
+import app.pdfaudio.lang.MlKitLanguageDetector
+import app.pdfaudio.ocr.MlKitOcrEngine
+import app.pdfaudio.pdf.DocumentReader
+import app.pdfaudio.pdf.PageRasterizer
+import app.pdfaudio.ui.document.DocumentViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
+import java.io.File
 import app.pdfaudio.data.AppDatabase
 import app.pdfaudio.data.DocumentRepository
 import app.pdfaudio.data.SettingsStore
@@ -32,4 +42,18 @@ class AppContainer(context: Context) {
     }
     val player by lazy { PlayerController(appContext, db.chunkDao(), settings) }
     val exporter by lazy { Exporter(appContext, db.chunkDao()) }
+    val reader by lazy { DocumentReader(extractor, PageRasterizer(appContext)::render, MlKitOcrEngine(), MlKitLanguageDetector()) }
+
+    fun documentViewModel(docId: String) = DocumentViewModel(
+        docId = docId,
+        docs = db.documentDao(),
+        read = { uri, range, pw, strip, progress -> withContext(Dispatchers.Default) { reader.read(uri, range, pw, strip, progress) } },
+        countPages = extractor::pageCount,
+        engineFor = { withContext(Dispatchers.Default) { engines.engineFor(it) } },
+        settings = settings,
+        textDir = File(appContext.filesDir, "text"),
+        enqueue = { id, file, voice, lang -> enqueueGeneration(appContext, id, file, voice, lang) },
+        play = player::play,
+        export = { id, title -> exporter.export(id, title, settings.speed.first(), settings.pitch.first()) {} },
+    )
 }

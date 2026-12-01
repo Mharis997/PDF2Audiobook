@@ -17,6 +17,7 @@ interface DocumentDao {
     @Query("SELECT * FROM documents ORDER BY addedAt DESC") fun all(): Flow<List<DocumentEntity>>
     @Query("UPDATE documents SET available = :available WHERE id = :id") suspend fun setAvailable(id: String, available: Boolean)
     @Query("UPDATE documents SET language = :language WHERE id = :id") suspend fun setLanguage(id: String, language: String?)
+    @Query("UPDATE documents SET pageCount = :pageCount WHERE id = :id") suspend fun setPageCount(id: String, pageCount: Int)
 }
 
 @Dao

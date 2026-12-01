@@ -31,6 +31,8 @@ import kotlin.coroutines.resume
 
 data class PlayerUiState(
     val jobId: String? = null,
+    val title: String? = null,
+    val currentChunk: Int = 0,
     val isPlaying: Boolean = false,
     val positionMs: Long = 0,
     val generatedChunks: Int = 0,
@@ -90,7 +92,7 @@ class PlayerController(
             if (_state.value.jobId != jobId) {
                 c.clearMediaItems()
                 playlist.clear()
-                _state.value = PlayerUiState(jobId = jobId)
+                _state.value = PlayerUiState(jobId = jobId, title = title)
             }
             chunks.observe(jobId).collect { list ->
                 val add = syncPlaylist(playlist, list)
@@ -111,6 +113,8 @@ class PlayerController(
 
     fun seekTo(positionMs: Long) = scope.launch { controller().seekTo(positionMs) }
 
+    fun skip(delta: Int) = scope.launch { controller().run { if (delta > 0) seekToNextMediaItem() else seekToPreviousMediaItem() } }
+
     fun setSpeed(speed: Float) = scope.launch {
         settings.setSpeed(speed)
         controller().run { playbackParameters = playbackParameters.withSpeed(settings.speed.first()) }
@@ -127,6 +131,7 @@ class PlayerController(
             it.copy(
                 isPlaying = c.isPlaying,
                 positionMs = c.currentPosition,
+                currentChunk = c.currentMediaItemIndex,
                 waitingForAudio = c.playbackState == Player.STATE_ENDED && it.generatedChunks < it.totalChunks,
             )
         }
