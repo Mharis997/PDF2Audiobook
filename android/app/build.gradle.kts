@@ -59,6 +59,9 @@ dependencies {
     implementation(libs.play.asset.delivery.ktx)
     implementation(libs.sherpa.onnx)
     implementation(libs.work.runtime.ktx)
+    implementation(libs.media3.exoplayer)
+    implementation(libs.media3.session)
+    implementation(libs.media3.transformer)
 
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)
@@ -68,4 +71,5 @@ dependencies {
 
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.androidx.test.ext.junit.ktx)
+    androidTestImplementation(libs.coroutines.test)
 }
