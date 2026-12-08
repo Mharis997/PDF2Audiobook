@@ -5,4 +5,4 @@
 -dontwarn com.gemalto.jp2.**
 # WorkManager stores worker class names in its database; renaming them between releases would strand queued jobs.
 -keepnames class app.pdfaudio.audio.GenerationWorker
--keepnames class app.pdfaudio.audio.BatchExportWorker
+-keepnames class app.pdfaudio.audio.DocumentJobWorker

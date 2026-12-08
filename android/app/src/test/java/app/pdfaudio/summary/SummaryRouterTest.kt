@@ -81,4 +81,11 @@ class SummaryRouterTest {
         assertEquals(SummaryOutcome.Ok("Cloud summary.", SummarySource.CLOUD, "remote-1"), router().go(SummaryLength.MEDIUM))
         assertEquals(emptyList<String>(), calls)
     }
+
+    @Test fun differentTextSameDocMisses() = runTest {
+        router().go(SummaryLength.MEDIUM)
+        calls.clear()
+        router().summarize("word ".repeat(500), hash, SummaryLength.MEDIUM, AppLanguage.EN) // other page range, same doc
+        assertEquals(listOf("cloud"), calls)
+    }
 }

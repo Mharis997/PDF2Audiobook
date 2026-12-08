@@ -3,7 +3,7 @@ package app.pdfaudio.ui.document
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import app.pdfaudio.audio.ExportNotReady
+import app.pdfaudio.audio.DocumentJob
 import app.pdfaudio.data.SettingsStore
 import app.pdfaudio.data.daos.DocumentDao
 import app.pdfaudio.data.entities.DocumentEntity
@@ -13,8 +13,8 @@ import app.pdfaudio.lang.AppLanguage
 import app.pdfaudio.pdf.PdfPasswordRequired
 import app.pdfaudio.pdf.ReadResult
 import app.pdfaudio.tts.FallbackReason
-import app.pdfaudio.tts.TtsEngine
 import app.pdfaudio.tts.Voice
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -43,12 +43,12 @@ class DocumentViewModel(
     private val docs: DocumentDao,
     private val read: suspend (Uri, IntRange, String?, Boolean, (Float) -> Unit) -> ReadResult,
     private val countPages: (Uri, String?) -> Int,
-    private val engineFor: suspend (AppLanguage?) -> Pair<TtsEngine, FallbackReason?>,
+    private val voicesFor: suspend (AppLanguage?) -> Pair<List<Voice>, FallbackReason?>,
     private val settings: SettingsStore,
     private val textDir: File,
-    private val enqueue: (String, File, Voice, AppLanguage?) -> Unit,
+    private val enqueue: (DocumentJob) -> Unit,
     private val play: (String, String) -> Unit,
-    private val export: suspend (String, String) -> Uri,
+    private val deleteDoc: suspend () -> Unit = {},
 ) : ViewModel() {
     private val _state = MutableStateFlow(DocumentUiState())
     val state: StateFlow<DocumentUiState> = _state
@@ -62,9 +62,14 @@ class DocumentViewModel(
         }
     }
 
-    /** Read the selected pages (cached as a text file), then load voices for the detected language. */
+    /** Detects the language from the first pages only (seconds, even for scanned books), then loads voices. */
     private suspend fun prepare() {
-        if (ensureText(_state.value.pageRange) != null) loadVoices(_state.value.language)
+        val doc = _state.value.doc ?: return
+        val sample = 0..minOf(SAMPLE_PAGES - 1, maxOf(0, doc.pageCount - 1))
+        val result = readOrReport(sample) ?: return
+        docs.setLanguage(docId, result.language?.tag)
+        _state.update { it.copy(language = result.language, lowConfidencePages = result.lowConfidencePages) }
+        loadVoices(result.language)
     }
 
     fun setRange(first: Int, last: Int) {
@@ -92,54 +97,56 @@ class DocumentViewModel(
         }
     }
 
-    fun listen() = withVoiceAndText { id, _ -> play(id, _state.value.doc!!.title) }
+    /** Reading, OCR and voicing run in a background job; the player starts as soon as the first part is ready. */
+    fun listen() {
+        val job = job(export = false) ?: return
+        enqueue(job)
+        play(jobId(docId, job.voiceId!!, job.range), job.title)
+    }
 
-    fun exportAudio() = withVoiceAndText { id, _ ->
-        try {
-            export(id, _state.value.doc!!.title)
-            _state.update { it.copy(message = "Saved to Music/PDF Audio") }
-        } catch (e: ExportNotReady) {
-            _state.update { it.copy(message = "${e.message}. Export again when it's done.") }
-        } catch (e: Exception) {
-            _state.update { it.copy(error = e.message ?: "Export failed") }
-        }
+    fun exportAudio() {
+        enqueue(job(export = true) ?: return)
+        _state.update { it.copy(message = "Exporting in the background. The file will appear in Music/PDF Audio.") }
     }
 
     /** Makes sure the selected pages' text is cached (the summary screen reads it), then continues. */
     fun listenReady(then: () -> Unit) {
-        viewModelScope.launch { if (ensureText(_state.value.pageRange) != null) then() }
+        viewModelScope.launch {
+            val s = _state.value
+            val strip = settings.stripHeaders.first()
+            val file = textFileFor(textDir, docId, s.pageRange, strip)
+            if (!file.exists()) {
+                val result = readOrReport(s.pageRange) ?: return@launch
+                withContext(Dispatchers.IO) { textDir.mkdirs(); file.writeText(result.text) }
+            }
+            then()
+        }
+    }
+
+    fun delete(then: () -> Unit) {
+        viewModelScope.launch { deleteDoc(); then() }
     }
 
     fun clearMessages() = _state.update { it.copy(message = null, error = null) }
 
-    private fun withVoiceAndText(then: suspend (String, File) -> Unit) {
-        viewModelScope.launch {
-            val s = _state.value
-            val voice = s.selectedVoice ?: return@launch
-            val text = ensureText(s.pageRange) ?: return@launch
-            val id = jobId(docId, voice.id, s.pageRange)
-            enqueue(id, text, voice, s.language)
-            then(id, text)
-        }
+    private fun job(export: Boolean): DocumentJob? {
+        val s = _state.value
+        val voice = s.selectedVoice ?: return null
+        val doc = s.doc ?: return null
+        return DocumentJob(docId, s.pageRange, voice.id, password, export, doc.title)
     }
 
-    private suspend fun ensureText(range: IntRange): File? {
+    private suspend fun readOrReport(range: IntRange): ReadResult? {
         val doc = _state.value.doc ?: return null
-        val strip = settings.stripHeaders.first()
-        val file = textFileFor(textDir, docId, range, strip)
-        if (file.exists()) return file
         _state.update { it.copy(reading = 0f, error = null) }
         return try {
-            val result = read(Uri.parse(doc.uri), range, password, strip) { p -> _state.update { it.copy(reading = p) } }
-            withContext(Dispatchers.IO) { textDir.mkdirs(); file.writeText(result.text) }
-            docs.setLanguage(docId, result.language?.tag)
-            _state.update {
-                it.copy(reading = null, needsPassword = false, language = result.language, lowConfidencePages = result.lowConfidencePages)
-            }
-            file
+            read(Uri.parse(doc.uri), range, password, settings.stripHeaders.first()) { p -> _state.update { it.copy(reading = p) } }
+                .also { _state.update { it.copy(reading = null, needsPassword = false) } }
         } catch (e: PdfPasswordRequired) {
             _state.update { it.copy(reading = null, needsPassword = true, error = if (password != null) "Wrong password" else null) }
             null
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             _state.update { it.copy(reading = null, error = e.message ?: "Couldn't read this PDF") }
             null
@@ -147,11 +154,21 @@ class DocumentViewModel(
     }
 
     private suspend fun loadVoices(lang: AppLanguage?) {
-        val (engine, reason) = engineFor(lang)
-        val voices = engine.voices().filter { lang == null || it.language == lang }
+        val (voices, reason) = try {
+            voicesFor(lang)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            return _state.update { it.copy(error = "No speech voice is available. Install a text-to-speech engine in Android settings, or download the natural voices in Settings.") }
+        }
+        val list = voices.filter { lang == null || it.language == lang }
         val preferred = lang?.let { settings.voiceFor(it).first() }
         _state.update {
-            it.copy(voices = voices, fallback = reason, selectedVoice = voices.firstOrNull { v -> v.id == preferred } ?: voices.firstOrNull())
+            it.copy(voices = list, fallback = reason, selectedVoice = list.firstOrNull { v -> v.id == preferred } ?: list.firstOrNull())
         }
+    }
+
+    private companion object {
+        const val SAMPLE_PAGES = 5
     }
 }

@@ -43,11 +43,11 @@ describe.skipIf(!emulator)("verifyPurchase + reportSummary (Firestore emulator)"
     expect((await db.doc("pro/u1").get()).exists).toBe(false);
   });
 
-  it("tokenReusedByOtherUidRejected", async () => {
+  it("tokenMovesToNewInstall (reinstall keeps Pro; only one holder at a time)", async () => {
     await verifyPurchaseCore(deps(play(active).get), "u1", req("shared"));
-    expect(await code(verifyPurchaseCore(deps(play(active).get), "u2", req("shared")))).toBe("permission-denied");
-    expect((await db.doc("pro/u2").get()).exists).toBe(false);
-    expect(await code(verifyPurchaseCore(deps(play(active).get), "u1", req("shared")))).toBe("ok"); // same user may re-verify
+    expect((await verifyPurchaseCore(deps(play(active).get), "u2", req("shared"))).pro).toBe(true);
+    expect((await db.doc("pro/u2").get()).exists).toBe(true);
+    expect((await db.doc("pro/u1").get()).exists).toBe(false);
   });
 
   it("rejectsBadPurchaseInput", async () => {

@@ -60,4 +60,11 @@ class PdfTextExtractorTest {
         val f = File(context.cacheDir, "junk.pdf").apply { writeText("not a pdf") }
         assertThrows(PdfUnreadable::class.java) { extractor.pageCount(Uri.fromFile(f)) }
     }
+
+    @Test
+    fun deletedFileIsUnreadable() {
+        val uri = pdf("gone.pdf", listOf("Text."))
+        File(uri.path!!).delete()
+        assertThrows(PdfUnreadable::class.java) { extractor.pageCount(uri) }
+    }
 }

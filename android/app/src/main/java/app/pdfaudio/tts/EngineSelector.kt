@@ -22,6 +22,15 @@ class EngineSelector(
     private val lock = Mutex()
     private var current: Pair<AppLanguage, TtsEngine>? = null
 
+    /** The voices a user can pick, without loading the ~200 MB model (which may be busy in a running job). */
+    suspend fun preview(lang: AppLanguage?): Pair<List<Voice>, FallbackReason?> {
+        suspend fun systemVoices() = system.voices().filter { lang == null || it.language == lang }
+        if (lang?.kokoroLang == null) return systemVoices() to FallbackReason.LANGUAGE_UNSUPPORTED
+        if (pack.value !is PackState.Ready) return systemVoices() to FallbackReason.PACK_NOT_READY
+        if ((settings.kokoroRtf.first() ?: 0f) > 1.0f) return systemVoices() to FallbackReason.DEVICE_TOO_SLOW
+        return KokoroVoices.forLanguage(lang) to null
+    }
+
     suspend fun engineFor(lang: AppLanguage?): Pair<TtsEngine, FallbackReason?> = lock.withLock {
         if (lang?.kokoroLang == null) return system to FallbackReason.LANGUAGE_UNSUPPORTED
         val ready = pack.value as? PackState.Ready ?: return system to FallbackReason.PACK_NOT_READY

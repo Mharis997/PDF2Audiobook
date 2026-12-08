@@ -104,4 +104,22 @@ class EngineSelectorTest {
         val (s, _) = selector()
         assertEquals(system to sysEn, resolveEngine(sysEn, s, system))
     }
+
+    @Test fun previewDoesNotLoadKokoro() = runTest {
+        var made = 0
+        val (s, _) = selector(factory = { _, _ -> made++; kokoro })
+        assertEquals(KokoroVoices.forLanguage(AppLanguage.FR) to null, s.preview(AppLanguage.FR))
+        assertEquals(0, made)
+    }
+
+    @Test fun previewUsesSystemWhenStoredSpeedIsTooSlow() = runTest {
+        val (s, settings) = selector()
+        settings.setKokoroRtf(1.5f)
+        assertEquals(listOf(sysFr) to FallbackReason.DEVICE_TOO_SLOW, s.preview(AppLanguage.FR))
+    }
+
+    @Test fun previewUnsupportedLanguageListsSystemVoices() = runTest {
+        val (s, _) = selector()
+        assertEquals(listOf(sysEn, sysFr) to FallbackReason.LANGUAGE_UNSUPPORTED, s.preview(null))
+    }
 }

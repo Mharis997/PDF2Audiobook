@@ -40,4 +40,9 @@ class CloudSummarizerTest {
         assert(s.run() is SummaryOutcome.Failed)
         assertEquals(4, calls)
     }
+
+    @Test fun unexpectedExceptionBecomesFailed() = runTest {
+        val s = CloudSummarizer { throw IllegalStateException("anonymous sign-in disabled") }
+        assert(s.run() is SummaryOutcome.Failed)
+    }
 }

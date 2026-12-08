@@ -18,7 +18,11 @@ export interface PurchaseDeps {
   now?: () => Date;
 }
 
-/** Verifies a Play subscription server-side and binds its token to one user, so a token can't unlock Pro for others. */
+/**
+ * Verifies a Play subscription server-side. A token grants Pro to one user at a time: verifying it from a new
+ * install (new anonymous id) moves Pro there and removes it from the old id, so reinstalls keep Pro but one
+ * purchase can't unlock many accounts.
+ */
 export async function verifyPurchaseCore(deps: PurchaseDeps, uid: string | undefined, data: unknown): Promise<{ pro: boolean; expiry: number }> {
   if (!uid) throw new HttpsError("unauthenticated", "Sign-in required.");
   const { purchaseToken, productId } = (data ?? {}) as Record<string, unknown>;
@@ -34,8 +38,8 @@ export async function verifyPurchaseCore(deps: PurchaseDeps, uid: string | undef
   await deps.db.runTransaction(async (tx) => {
     const tokenRef = deps.db.doc(`purchaseTokens/${tokenHash}`);
     const owner = (await tx.get(tokenRef)).data()?.uid;
-    if (owner && owner !== uid) throw new HttpsError("permission-denied", "This purchase belongs to another account.");
     if (!pro) return;
+    if (owner && owner !== uid) tx.delete(deps.db.doc(`pro/${owner}`));
     tx.set(tokenRef, { uid });
     tx.set(deps.db.doc(`pro/${uid}`), { expiry, tokenHash });
   });

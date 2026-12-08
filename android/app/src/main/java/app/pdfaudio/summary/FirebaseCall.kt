@@ -8,6 +8,7 @@ import com.google.firebase.appcheck.FirebaseAppCheck
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.functions.FirebaseFunctions
 import com.google.firebase.functions.FirebaseFunctionsException
+import com.google.firebase.functions.HttpsCallableOptions
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
@@ -29,7 +30,9 @@ suspend fun firebaseCall(context: Context, name: String, data: Map<String, Any?>
     try {
         val auth = FirebaseAuth.getInstance()
         if (auth.currentUser == null) auth.signInAnonymously().await()
-        return FirebaseFunctions.getInstance().getHttpsCallable(name).withTimeout(540, TimeUnit.SECONDS).call(data).await().getData()
+        return FirebaseFunctions.getInstance()
+            .getHttpsCallable(name, HttpsCallableOptions.Builder().setLimitedUseAppCheckTokens(true).build()) // server consumes them: no replay
+            .withTimeout(540, TimeUnit.SECONDS).call(data).await().getData()
     } catch (e: FirebaseFunctionsException) {
         throw CallError(e.code.name, e.message ?: "Request failed", (e.details as? Map<*, *>)?.get("reason") as? String)
     } catch (e: FirebaseNetworkException) {

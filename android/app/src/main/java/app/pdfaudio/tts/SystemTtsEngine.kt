@@ -8,6 +8,7 @@ import app.pdfaudio.lang.AppLanguage
 import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.io.IOException
 import java.util.UUID
@@ -32,6 +33,9 @@ class SystemTtsEngine(context: Context) : TtsEngine {
             }
             @Deprecated("Deprecated in Java")
             override fun onError(utteranceId: String) = onError(utteranceId, TextToSpeech.ERROR)
+            override fun onStop(utteranceId: String, interrupted: Boolean) {
+                pending.remove(utteranceId)?.resumeWithException(IOException("Speech was interrupted"))
+            }
             override fun onError(utteranceId: String, errorCode: Int) {
                 pending.remove(utteranceId)?.resumeWithException(IOException("TTS synthesis error $errorCode"))
             }
@@ -51,6 +55,12 @@ class SystemTtsEngine(context: Context) : TtsEngine {
         val androidVoice = tts.voices.firstOrNull { "system:${it.name}" == voice.id }
             ?: throw IOException("System voice not available: ${voice.id}")
         val id = UUID.randomUUID().toString()
+        // A crashed speech service never calls back; don't hold the (foreground) job forever.
+        withTimeoutOrNull(TIMEOUT_MS) { synthesize(id, text, androidVoice, out) }
+            ?: run { pending.remove(id); tts.stop(); throw IOException("The phone's speech engine stopped responding") }
+    }
+
+    private suspend fun synthesize(id: String, text: String, androidVoice: android.speech.tts.Voice, out: File) {
         suspendCancellableCoroutine { cont ->
             pending[id] = cont
             cont.invokeOnCancellation { pending.remove(id); tts.stop() }
@@ -64,4 +74,8 @@ class SystemTtsEngine(context: Context) : TtsEngine {
     }
 
     override fun close() = tts.shutdown()
+
+    private companion object {
+        const val TIMEOUT_MS = 120_000L
+    }
 }

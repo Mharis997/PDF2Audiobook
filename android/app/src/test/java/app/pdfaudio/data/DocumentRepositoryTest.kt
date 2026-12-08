@@ -27,7 +27,7 @@ import java.io.File
 class DocumentRepositoryTest {
     private val context = ApplicationProvider.getApplicationContext<Context>()
     private val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).allowMainThreadQueries().build()
-    private val repo = DocumentRepository(context, db.documentDao(), PdfTextExtractor(context))
+    private val repo = DocumentRepository(context, db.documentDao(), PdfTextExtractor(context), db.chunkDao())
 
     @After fun close() = db.close()
 
@@ -92,5 +92,49 @@ class DocumentRepositoryTest {
         assertEquals(3.0f, store.speed.first())
         assertEquals(0.5f, store.pitch.first())
         assertEquals("kokoro:ff_siwis", store.voiceFor(AppLanguage.FR).first())
+    }
+
+    @Test
+    fun importOfMovedFileRestoresAvailability() = runTest {
+        val original = pdfFile("moved.pdf")
+        val doc = repo.import(Uri.fromFile(original))
+        val moved = File(context.cacheDir, "elsewhere.pdf")
+        original.copyTo(moved); original.delete()
+        repo.refreshAvailability()
+        assertFalse(db.documentDao().get(doc.id)!!.available)
+        val again = repo.import(Uri.fromFile(moved))
+        assertEquals(doc.id, again.id)
+        assertTrue(again.available)
+        assertEquals(Uri.fromFile(moved).toString(), db.documentDao().get(doc.id)!!.uri)
+    }
+
+    @Test
+    fun deleteRemovesRowChunksAndFiles() = runTest {
+        val doc = repo.import(Uri.fromFile(pdfFile("del.pdf")))
+        val job = jobId(doc.id, "kokoro:af_heart", 0..1)
+        val audio = app.pdfaudio.audio.GenerationWorker.audioDir(context, job).apply { mkdirs() }
+        File(audio, "0.wav").writeText("x")
+        db.chunkDao().insertAll(listOf(ChunkEntity(job, 0, "a", File(audio, "0.wav").absolutePath, true)))
+        db.chunkDao().insertAll(listOf(ChunkEntity("other|v|0-0", 0, "b", null, false)))
+        val textDir = File(context.filesDir, "text").apply { mkdirs() }
+        val text = File(textDir, "${doc.id}-0-1-true.txt").apply { writeText("t") }
+        val cancelled = mutableListOf<String>()
+        repo.delete(doc.id, textDir) { cancelled += it }
+        assertEquals(null, db.documentDao().get(doc.id))
+        assertTrue(db.chunkDao().list(job).isEmpty())
+        assertEquals(1, db.chunkDao().list("other|v|0-0").size)
+        assertFalse(audio.exists())
+        assertFalse(text.exists())
+        assertTrue(job in cancelled)
+    }
+
+    @Test
+    fun playbackPositionRoundTrip() = runTest {
+        val store = SettingsStore(PreferenceDataStoreFactory.create(scope = TestScope(testScheduler).backgroundScope) {
+            File(context.cacheDir, "p-${System.nanoTime()}.preferences_pb")
+        })
+        assertEquals(null, store.position("job1").first())
+        store.savePosition("job1", 7, 12_345L)
+        assertEquals(7 to 12_345L, store.position("job1").first())
     }
 }

@@ -3,6 +3,7 @@ package app.pdfaudio.summary
 import app.pdfaudio.data.entities.SummaryLength
 import app.pdfaudio.data.entities.SummarySource
 import app.pdfaudio.lang.AppLanguage
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import java.io.IOException
 
@@ -29,6 +30,10 @@ class CloudSummarizer(private val call: suspend (Map<String, Any?>) -> Any?) : S
                 }
             } catch (e: IOException) {
                 if (attempt == RETRIES) return SummaryOutcome.NeedsInternet
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) { // e.g. anonymous sign-in disabled or throttled: report, don't crash the screen
+                return SummaryOutcome.Failed(e.message ?: "Summary failed")
             }
             delay(2_000L shl attempt) // 2 s, 4 s, 8 s
             attempt++

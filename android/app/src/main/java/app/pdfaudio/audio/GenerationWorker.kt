@@ -25,6 +25,8 @@ import app.pdfaudio.tts.Voice
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.io.File
 import java.security.MessageDigest
 
@@ -43,7 +45,7 @@ class GenerationWorker(
         val voice = inputData.getString(KEY_VOICE_ID)?.let { voiceFromId(it, lang) } ?: return Result.failure()
         val error = generateChunks(applicationContext, chunks, jobId, textFile, voice, lang, resolve) { done, total ->
             if (done > 0) setProgress(workDataOf(KEY_DONE to done, KEY_TOTAL to total))
-            setForeground(progressNotification(applicationContext, jobId.hashCode(), "Creating audio", done, total))
+            foregroundIfAllowed(progressNotification(applicationContext, jobId.hashCode(), "Creating audio", done, total))
         }
         return if (error == null) Result.success() else Result.failure(workDataOf(KEY_ERROR to error))
     }
@@ -95,13 +97,13 @@ suspend fun generateChunks(
     lang: AppLanguage?,
     resolve: suspend (Voice, AppLanguage?) -> Pair<TtsEngine, Voice>,
     onProgress: suspend (done: Int, total: Int) -> Unit,
-): String? {
+): String? = synthesisLock.withLock {
     val dir = GenerationWorker.audioDir(context, jobId).apply { mkdirs() }
     dir.listFiles { f -> f.name.endsWith(".tmp") }?.forEach { it.delete() }
 
     var list = chunks.list(jobId)
     if (list.isEmpty()) {
-        if (!textFile.exists()) return "Text is missing"
+        if (!textFile.exists()) return@withLock "Text is missing"
         val planned = ChunkPlanner.plan(SentenceSplitter.split(textFile.readText(), lang ?: AppLanguage.EN))
         chunks.insertAll(planned.mapIndexed { i, t -> ChunkEntity(jobId, i, t, null, false) })
         list = chunks.list(jobId)
@@ -109,7 +111,7 @@ suspend fun generateChunks(
     fun ChunkEntity.ready() = done && file != null && File(file).exists()
     val total = list.size
     var done = list.count { it.ready() }
-    if (done == total) return null
+    if (done == total) return@withLock null
 
     onProgress(done, total)
     val (engine, effectiveVoice) = resolve(voice, lang)
@@ -125,15 +127,15 @@ suspend fun generateChunks(
             throw e
         } catch (e: Exception) {
             tmp.delete()
-            return e.message ?: "Speech generation failed"
+            return@withLock e.message ?: "Speech generation failed"
         }
         out.delete()
-        if (!tmp.renameTo(out)) return "Couldn't save audio"
+        if (!tmp.renameTo(out)) return@withLock "Couldn't save audio"
         chunks.markDone(jobId, chunk.index, out.absolutePath)
         done++
         onProgress(done, total)
     }
-    return null
+    null
 }
 
 fun progressNotification(context: Context, id: Int, title: String, done: Int, total: Int): ForegroundInfo {
@@ -157,6 +159,32 @@ fun progressNotification(context: Context, id: Int, title: String, done: Int, to
 }
 
 private const val CHANNEL = "generation"
+
+/**
+ * Android 12+ refuses to start a foreground service from the background (e.g. a job resumed after a reboot).
+ * The work still runs, just without the ongoing notification, instead of failing.
+ */
+suspend fun CoroutineWorker.foregroundIfAllowed(info: ForegroundInfo) {
+    try {
+        setForeground(info)
+    } catch (_: IllegalStateException) {
+    }
+}
+
+/** One synthesis at a time, app-wide: engines hold one ~200 MB model and must not be swapped mid-job. */
+private val synthesisLock = Mutex()
+
+/** A finished/failed notice that stays after the job ends, so failures aren't silent. */
+fun notifyDone(context: Context, id: Int, title: String, text: String) {
+    val nm = context.getSystemService(NotificationManager::class.java)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        nm.createNotificationChannel(NotificationChannel(CHANNEL, "Audio generation", NotificationManager.IMPORTANCE_LOW))
+    }
+    runCatching { // posting can be refused when notifications are off; the job result still records the outcome
+        nm.notify(id + 1, NotificationCompat.Builder(context, CHANNEL).setSmallIcon(app.pdfaudio.R.drawable.ic_stat_audio)
+            .setContentTitle(title).setContentText(text).setAutoCancel(true).build())
+    }
+}
 
 /** Starts (or keeps running) generation for [jobId]; safe to call repeatedly. */
 fun enqueueGeneration(context: Context, jobId: String, textFile: File, voice: Voice, lang: AppLanguage?) {

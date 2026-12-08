@@ -14,7 +14,7 @@ PDF Audio ("the app") is published by [YOUR NAME OR COMPANY] ("we"). Contact: [C
 
 **Cloud summaries (only if you allow them).** The first time you ask for a cloud summary, the app asks for permission. If you allow it:
 - The text of the pages you chose is sent over an encrypted connection to our server (Google Firebase, run by Google) and from there to **Anthropic**, which creates the summary. Anthropic processes it on our behalf and does not use it to train its models.
-- We **do not store your document text**. We store the summary so the same document doesn't have to be summarized twice, keyed by a fingerprint of the file (not its name or contents).
+- We **do not store your document text**. We store the summary, keyed by a one-way fingerprint (hash) of the text, so the same text doesn't have to be summarized twice. Summaries aren't linked to you, and anyone who summarizes exactly the same text receives the stored summary.
 - You can turn cloud summaries off at any time in Settings.
 
 **Anonymous app identifier.** To count your free monthly summaries and stop abuse, the app signs in with an anonymous Firebase ID. It isn't linked to your name, email or phone number. Google Play Integrity (App Check) confirms requests come from the genuine app.
@@ -33,7 +33,7 @@ No advertising, no analytics or tracking SDKs, no selling or sharing of your dat
 - Cached summaries and reports: kept until deleted.
 - Anthropic's handling of text sent for summaries follows its commercial API terms: [LINK TO ANTHROPIC'S CURRENT DATA-RETENTION TERMS].
 
-To delete server-side data tied to your anonymous ID, email [CONTACT EMAIL] with the ID shown in Settings → About, or uninstall the app (local data is removed with it).
+To delete server-side data (usage counts, Pro status, reports), email [CONTACT EMAIL] from the Google account you use for Play purchases, or with the date and approximate time of your report; we'll locate and delete the matching records. Stored summaries aren't linked to any user and can't be attributed to you. Uninstalling the app removes all data on your phone.
 
 ## Children
 

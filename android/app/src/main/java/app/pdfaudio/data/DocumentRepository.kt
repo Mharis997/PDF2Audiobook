@@ -4,18 +4,22 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
+import app.pdfaudio.audio.GenerationWorker
+import app.pdfaudio.data.daos.ChunkDao
 import app.pdfaudio.data.daos.DocumentDao
 import app.pdfaudio.data.entities.DocumentEntity
 import app.pdfaudio.pdf.PdfTextExtractor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.security.MessageDigest
 
 class DocumentRepository(
     private val context: Context,
     private val dao: DocumentDao,
     private val extractor: PdfTextExtractor,
+    private val chunks: ChunkDao,
 ) {
     val documents = dao.all()
 
@@ -26,7 +30,11 @@ class DocumentRepository(
             // Not a SAF document (e.g. file://); nothing to persist.
         }
         val id = fingerprint(uri)
-        dao.get(id)?.let { return@withContext it }
+        // Same file picked again (maybe moved or re-shared): point the existing entry at the new location.
+        dao.get(id)?.let { existing ->
+            if (existing.uri != uri.toString() || !existing.available) dao.relocate(id, uri.toString())
+            return@withContext existing.copy(uri = uri.toString(), available = true)
+        }
         // Password-protected files get their page count once the password is known.
         val pages = runCatching { extractor.pageCount(uri) }.getOrDefault(0)
         DocumentEntity(id, uri.toString(), displayName(uri), pages, null, true, System.currentTimeMillis())
@@ -38,6 +46,17 @@ class DocumentRepository(
             val readable = runCatching { context.contentResolver.openInputStream(Uri.parse(doc.uri))!!.close() }.isSuccess
             if (readable != doc.available) dao.setAvailable(doc.id, readable)
         }
+    }
+
+    /** Removes the document, its generated audio and cached text; [cancel] stops jobs still running for it. */
+    suspend fun delete(docId: String, textDir: File, cancel: (String) -> Unit) = withContext(Dispatchers.IO) {
+        for (job in chunks.jobsFor(docId)) {
+            cancel(job)
+            GenerationWorker.audioDir(context, job).deleteRecursively()
+        }
+        chunks.deleteFor(docId)
+        textDir.listFiles { f -> f.name.startsWith("$docId-") }?.forEach { it.delete() }
+        this@DocumentRepository.dao.delete(docId)
     }
 
     private fun fingerprint(uri: Uri): String {

@@ -10,6 +10,7 @@ import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
+import androidx.work.WorkManager
 import app.pdfaudio.data.SettingsStore
 import app.pdfaudio.data.daos.ChunkDao
 import app.pdfaudio.data.entities.ChunkEntity
@@ -39,6 +40,8 @@ data class PlayerUiState(
     val totalChunks: Int = 0,
     /** Playback reached the last generated chunk while more are still being generated. */
     val waitingForAudio: Boolean = false,
+    /** Generation failed; shown instead of waiting forever. */
+    val error: String? = null,
 )
 
 /** Files to append so the playlist grows only through contiguous finished chunks (never skips a gap). */
@@ -54,6 +57,11 @@ fun syncPlaylist(current: List<String>, done: List<ChunkEntity>): List<String> {
     return out
 }
 
+/** The error message of a failed generation job, if any (shown in the player instead of waiting forever). */
+fun workError(infos: List<androidx.work.WorkInfo>): String? =
+    infos.firstOrNull { it.state == androidx.work.WorkInfo.State.FAILED }
+        ?.let { it.outputData.getString(app.pdfaudio.audio.GenerationWorker.KEY_ERROR) ?: "Couldn't create the audio" }
+
 /** App-scoped bridge from chunk generation to the playback service. Call from the main thread. */
 class PlayerController(
     private val context: Context,
@@ -65,9 +73,14 @@ class PlayerController(
     val state: StateFlow<PlayerUiState> = _state
     private var controller: MediaController? = null
     private var watch: Job? = null
+    private var ticker: Job? = null
+    private var pendingSeek: Pair<Int, Long>? = null
     private val playlist = mutableListOf<String>()
 
-    private suspend fun controller(): MediaController = controller ?: run {
+    // Rebuilt when the service has gone away (e.g. paused, then the app swiped from recents).
+    private suspend fun controller(): MediaController = controller?.takeIf { it.isConnected } ?: run {
+        controller?.release()
+        playlist.clear()
         val future: ListenableFuture<MediaController> = MediaController.Builder(
             context, SessionToken(context, ComponentName(context, PlaybackService::class.java)),
         ).buildAsync()
@@ -78,8 +91,14 @@ class PlayerController(
             c.addListener(object : Player.Listener {
                 override fun onEvents(player: Player, events: Player.Events) = refresh()
             })
-            scope.launch { // position ticker for the UI
-                while (isActive) { refresh(); delay(500) }
+            ticker?.cancel()
+            ticker = scope.launch { // position ticker for the UI; saves the listening position every ~5 s
+                var tick = 0
+                while (isActive) {
+                    refresh()
+                    if (++tick % 10 == 0 && c.isPlaying) savePosition()
+                    delay(500)
+                }
             }
         }
     }
@@ -89,10 +108,17 @@ class PlayerController(
         watch = scope.launch {
             val c = controller()
             c.playbackParameters = PlaybackParameters(settings.speed.first(), settings.pitch.first())
-            if (_state.value.jobId != jobId) {
+            if (_state.value.jobId != jobId || playlist.isEmpty()) {
+                savePosition()
                 c.clearMediaItems()
                 playlist.clear()
                 _state.value = PlayerUiState(jobId = jobId, title = title)
+                pendingSeek = settings.position(jobId).first()
+            }
+            launch {
+                WorkManager.getInstance(context).getWorkInfosForUniqueWorkFlow(jobId).collect { infos ->
+                    _state.update { it.copy(error = workError(infos)) }
+                }
             }
             chunks.observe(jobId).collect { list ->
                 val add = syncPlaylist(playlist, list)
@@ -102,6 +128,10 @@ class PlayerController(
                     playlist += add
                     if (c.mediaItemCount == add.size) { c.prepare(); c.play() }
                     else if (wasEnded) { c.seekTo(c.currentMediaItemIndex + 1, 0); c.play() }
+                    pendingSeek?.takeIf { (chunk, _) -> chunk < playlist.size }?.let { (chunk, ms) ->
+                        c.seekTo(chunk, ms)
+                        pendingSeek = null
+                    }
                 }
                 _state.update { it.copy(generatedChunks = list.count { ch -> ch.done }, totalChunks = list.size) }
                 refresh()
@@ -109,7 +139,15 @@ class PlayerController(
         }
     }
 
-    fun togglePause() = scope.launch { controller().run { if (isPlaying) pause() else play() } }
+    fun togglePause() = scope.launch {
+        controller().run { if (isPlaying) { pause(); savePosition() } else play() }
+    }
+
+    private suspend fun savePosition() {
+        val c = controller ?: return
+        val job = _state.value.jobId ?: return
+        if (c.mediaItemCount > 0) settings.savePosition(job, c.currentMediaItemIndex, c.currentPosition)
+    }
 
     fun seekTo(positionMs: Long) = scope.launch { controller().seekTo(positionMs) }
 

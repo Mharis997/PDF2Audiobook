@@ -9,12 +9,12 @@ import app.pdfaudio.data.AppDatabase
 import app.pdfaudio.data.SettingsStore
 import app.pdfaudio.data.entities.DocumentEntity
 import app.pdfaudio.data.jobId
+import app.pdfaudio.audio.uniqueName
 import app.pdfaudio.lang.AppLanguage
 import app.pdfaudio.pdf.PdfPasswordRequired
 import app.pdfaudio.pdf.ReadResult
 import app.pdfaudio.tts.EngineKind
 import app.pdfaudio.tts.FallbackReason
-import app.pdfaudio.tts.TtsEngine
 import app.pdfaudio.tts.Voice
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -32,7 +32,6 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import java.io.File
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -46,31 +45,26 @@ class DocumentViewModelTest {
     private val sysEn = Voice("system:en-us-x-a", "en-us-x-a", AppLanguage.EN, EngineKind.SYSTEM)
     private val calls = mutableListOf<String>()
 
-    private class FakeEngine(override val kind: EngineKind, val list: List<Voice>) : TtsEngine {
-        override suspend fun voices() = list
-        override suspend fun synthesizeToWav(text: String, voice: Voice, out: File) {}
-    }
-
     @Before fun setUp() { Dispatchers.setMain(UnconfinedTestDispatcher()) }
     @After fun tearDown() { Dispatchers.resetMain(); db.close() }
 
     private suspend fun vm(
         read: suspend (Uri, IntRange, String?, Boolean, (Float) -> Unit) -> ReadResult = { _, _, _, _, _ -> ReadResult("Hello world.", AppLanguage.EN, emptyList(), emptyList()) },
-        engine: Pair<TtsEngine, FallbackReason?> = FakeEngine(EngineKind.KOKORO, listOf(heart)) to null,
+        voices: suspend (AppLanguage?) -> Pair<List<Voice>, FallbackReason?> = { listOf(heart) to null },
+        document: DocumentEntity = doc,
     ): DocumentViewModel {
-        db.documentDao().insert(doc)
+        db.documentDao().insert(document)
         val settings = SettingsStore(PreferenceDataStoreFactory.create { tmp.newFile("s.preferences_pb").also { it.delete() } })
         return DocumentViewModel(
             docId = "d1",
             docs = db.documentDao(),
             read = read,
             countPages = { _, _ -> 3 },
-            engineFor = { engine },
+            voicesFor = voices,
             settings = settings,
             textDir = tmp.newFolder(),
-            enqueue = { id, _, v, _ -> calls += "enqueue:$id:${v.id}" },
+            enqueue = { job -> calls += "enqueue:${job.uniqueName()}:${job.voiceId}:${job.export}" },
             play = { id, title -> calls += "play:$id:$title" },
-            export = { _, _ -> Uri.EMPTY },
         )
     }
 
@@ -86,7 +80,7 @@ class DocumentViewModelTest {
     @Test fun fallbackReasonShownForJapanese() = runTest {
         val m = vm(
             read = { _, _, _, _, _ -> ReadResult("日本語の本です。", AppLanguage.JA, emptyList(), emptyList()) },
-            engine = FakeEngine(EngineKind.SYSTEM, listOf(sysEn, sysJa)) to FallbackReason.LANGUAGE_UNSUPPORTED,
+            voices = { listOf(sysEn, sysJa) to FallbackReason.LANGUAGE_UNSUPPORTED },
         )
         val s = m.state.first { it.voices.isNotEmpty() }
         assertEquals(FallbackReason.LANGUAGE_UNSUPPORTED, s.fallback)
@@ -99,11 +93,38 @@ class DocumentViewModelTest {
         m.listen()
         m.state.first { calls.size == 2 }
         val id = jobId("d1", heart.id, 0..2)
-        assertEquals(listOf("enqueue:$id:${heart.id}", "play:$id:My Book"), calls)
+        assertEquals(listOf("enqueue:$id:${heart.id}:false", "play:$id:My Book"), calls)
     }
 
     @Test fun lowConfidencePagesExposed() = runTest {
         val m = vm(read = { _, _, _, _, _ -> ReadResult("Scanned.", AppLanguage.EN, listOf(1), listOf(1)) })
         assertEquals(listOf(1), m.state.first { it.voices.isNotEmpty() }.lowConfidencePages)
+    }
+
+    @Test fun voiceLoadFailureShowsErrorInsteadOfCrashing() = runTest {
+        val m = vm(voices = { error("TTS engine not found") })
+        assertTrue(m.state.first { it.error != null }.error!!.contains("voice", ignoreCase = true))
+    }
+
+    @Test fun openingReadsOnlyASampleForLanguage() = runTest {
+        val ranges = mutableListOf<IntRange>()
+        val m = vm(
+            read = { _, r, _, _, _ -> ranges += r; ReadResult("Sample.", AppLanguage.EN, emptyList(), emptyList()) },
+            document = doc.copy(pageCount = 50),
+        )
+        m.state.first { it.selectedVoice != null }
+        m.listen()
+        m.state.first { calls.size == 2 }
+        assertEquals(listOf(0..4), ranges) // Listen hands the whole range to a background job instead of reading it here
+        assertEquals("enqueue:${jobId("d1", heart.id, 0..49)}:${heart.id}:false", calls[0])
+    }
+
+    @Test fun exportRunsAsBackgroundJob() = runTest {
+        val m = vm()
+        m.state.first { it.selectedVoice != null }
+        m.exportAudio()
+        val s = m.state.first { it.message != null }
+        assertEquals("enqueue:${jobId("d1", heart.id, 0..2)}|export:${heart.id}:true", calls.single())
+        assertTrue(s.message!!.contains("Music/PDF Audio"))
     }
 }

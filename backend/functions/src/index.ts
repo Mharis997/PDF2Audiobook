@@ -17,7 +17,7 @@ const anthropicKey = defineSecret("ANTHROPIC_API_KEY");
 const packageName = defineString("PACKAGE_NAME", { description: "Android applicationId, e.g. app.pdfaudio" });
 
 export const summarize = onCall(
-  { enforceAppCheck: true, secrets: [anthropicKey], timeoutSeconds: 540, memory: "1GiB" },
+  { enforceAppCheck: true, consumeAppCheckToken: true, secrets: [anthropicKey], timeoutSeconds: 540, memory: "1GiB" },
   (request) =>
     summarizeCore(
       { db: getFirestore(), claude: makeClaude(new Anthropic({ apiKey: anthropicKey.value() })) },
@@ -26,7 +26,7 @@ export const summarize = onCall(
     ),
 );
 
-export const verifyPurchase = onCall({ enforceAppCheck: true }, (request) => {
+export const verifyPurchase = onCall({ enforceAppCheck: true, consumeAppCheckToken: true }, (request) => {
   // Uses the function's service account; it needs Play Console API access (see backend/README.md).
   const play = androidpublisher({ version: "v3", auth: new auth.GoogleAuth({ scopes: ["https://www.googleapis.com/auth/androidpublisher"] }) });
   return verifyPurchaseCore(
@@ -40,4 +40,4 @@ export const verifyPurchase = onCall({ enforceAppCheck: true }, (request) => {
   );
 });
 
-export const reportSummary = onCall({ enforceAppCheck: true }, (request) => reportSummaryCore(getFirestore(), request.auth?.uid, request.data));
+export const reportSummary = onCall({ enforceAppCheck: true, consumeAppCheckToken: true }, (request) => reportSummaryCore(getFirestore(), request.auth?.uid, request.data));

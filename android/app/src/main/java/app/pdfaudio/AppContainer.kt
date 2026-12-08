@@ -6,7 +6,9 @@ import androidx.room.Room
 import app.pdfaudio.audio.Exporter
 import android.net.Uri
 import app.pdfaudio.audio.GenerationWorker
-import app.pdfaudio.audio.enqueueBatchExport
+import app.pdfaudio.audio.DocumentJob
+import app.pdfaudio.audio.enqueueDocumentJob
+import androidx.work.WorkManager
 import app.pdfaudio.audio.enqueueGeneration
 import app.pdfaudio.audio.generateChunks
 import app.pdfaudio.billing.BillingRepository
@@ -53,7 +55,7 @@ class AppContainer(context: Context) {
     val db by lazy { Room.databaseBuilder(appContext, AppDatabase::class.java, "pdfaudio.db").build() }
     val settings by lazy { SettingsStore(appContext.settingsDataStore) }
     val extractor by lazy { PdfTextExtractor(appContext) }
-    val documents by lazy { DocumentRepository(appContext, db.documentDao(), extractor) }
+    val documents by lazy { DocumentRepository(appContext, db.documentDao(), extractor, db.chunkDao()) }
     val voicePack by lazy { VoicePackManager(appContext) }
     val systemTts by lazy { SystemTtsEngine(appContext) }
     val engines by lazy {
@@ -81,33 +83,40 @@ class AppContainer(context: Context) {
         }
     }
 
-    /** The user's saved voice for [lang], else the first voice the selected engine offers. */
+    /** The user's saved voice for [lang], else the first voice offered (never loads the model). */
     suspend fun defaultVoice(lang: AppLanguage?): Voice? {
         lang?.let { settings.voiceFor(it).first() }?.let { GenerationWorker.voiceFromId(it, lang) }?.let { return it }
-        val voices = withContext(Dispatchers.Default) { engines.engineFor(lang) }.first.voices()
-        return voices.firstOrNull { lang == null || it.language == lang } ?: voices.firstOrNull()
+        return engines.preview(lang).first.firstOrNull()
     }
 
-    fun startBatchExport(docIds: List<String>) = enqueueBatchExport(appContext, docIds)
+    fun startBatchExport(docIds: List<String>) = docIds.forEach { id ->
+        enqueueDocumentJob(appContext, DocumentJob(id, 0..Int.MAX_VALUE, voiceId = null, password = null, export = true, title = "PDF"))
+    }
 
-    /** Batch export of one document: read all pages → default voice → generate → export. */
-    suspend fun exportDocument(docId: String) {
-        val doc = db.documentDao().get(docId) ?: error("Document not found")
-        val range = 0..maxOf(0, doc.pageCount - 1)
+    /** Background document job: read (cached) → voice → generate → optional export. */
+    suspend fun runDocumentJob(job: DocumentJob, progress: suspend (String, Int, Int) -> Unit) {
+        val doc = db.documentDao().get(job.docId) ?: error("Document not found")
+        val range = job.range.first..minOf(job.range.last, maxOf(0, doc.pageCount - 1))
         val strip = settings.stripHeaders.first()
-        val textFile = textFileFor(textDir, docId, range, strip)
+        val textFile = textFileFor(textDir, job.docId, range, strip)
         var lang = doc.language?.let(AppLanguage::fromTag)
         if (!textFile.exists()) {
-            val result = withContext(Dispatchers.Default) { reader.read(Uri.parse(doc.uri), range, null, strip) }
+            val result = withContext(Dispatchers.Default) {
+                reader.read(Uri.parse(doc.uri), range, job.password, strip) { /* page progress below */ }
+            }
             withContext(Dispatchers.IO) { textDir.mkdirs(); textFile.writeText(result.text) }
-            db.documentDao().setLanguage(docId, result.language?.tag)
-            lang = result.language
+            db.documentDao().setLanguage(job.docId, result.language?.tag)
+            lang = result.language ?: lang
         }
-        val voice = defaultVoice(lang) ?: error("No voice available")
-        val job = jobId(docId, voice.id, range)
-        generateChunks(appContext, db.chunkDao(), job, textFile, voice, lang, { v, _ -> resolveEngine(v, engines, systemTts) }) { _, _ -> }
-            ?.let { error(it) }
-        exporter.export(job, doc.title, settings.speed.first(), settings.pitch.first()) {}
+        val voice = job.voiceId?.let { GenerationWorker.voiceFromId(it, lang) } ?: defaultVoice(lang) ?: error("No voice available")
+        val chunkJob = jobId(job.docId, voice.id, range)
+        generateChunks(appContext, db.chunkDao(), chunkJob, textFile, voice, lang, { v, _ -> resolveEngine(v, engines, systemTts) }) { done, total ->
+            progress("Creating audio: ${doc.title}", done, total)
+        }?.let { error(it) }
+        if (job.export) {
+            progress("Saving ${doc.title}", 0, 1)
+            exporter.export(chunkJob, doc.title, settings.speed.first(), settings.pitch.first()) {}
+        }
     }
 
     fun summaryViewModel(docId: String, range: IntRange) = SummaryViewModel(
@@ -133,11 +142,11 @@ class AppContainer(context: Context) {
         docs = db.documentDao(),
         read = { uri, range, pw, strip, progress -> withContext(Dispatchers.Default) { reader.read(uri, range, pw, strip, progress) } },
         countPages = extractor::pageCount,
-        engineFor = { withContext(Dispatchers.Default) { engines.engineFor(it) } },
+        voicesFor = { engines.preview(it) },
         settings = settings,
         textDir = textDir,
-        enqueue = { id, file, voice, lang -> enqueueGeneration(appContext, id, file, voice, lang) },
+        enqueue = { enqueueDocumentJob(appContext, it) },
         play = player::play,
-        export = { id, title -> exporter.export(id, title, settings.speed.first(), settings.pitch.first()) {} },
+        deleteDoc = { documents.delete(docId, textDir) { job -> WorkManager.getInstance(appContext).cancelUniqueWork(job) } },
     )
 }

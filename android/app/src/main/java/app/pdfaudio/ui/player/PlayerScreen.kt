@@ -50,7 +50,8 @@ fun PlayerScreen(player: PlayerController, settings: SettingsStore, onBack: () -
             }
             if (s.totalChunks > 0) Text("Part ${s.currentChunk + 1} of ${s.totalChunks}", style = MaterialTheme.typography.titleMedium)
             if (s.generatedChunks < s.totalChunks) Text("Creating audio: ${s.generatedChunks} of ${s.totalChunks} parts ready")
-            if (s.waitingForAudio) Text("Waiting for the next part to be created…")
+            s.error?.let { Text("Couldn't create the audio: $it", color = MaterialTheme.colorScheme.error) }
+            if (s.waitingForAudio && s.error == null) Text("Waiting for the next part to be created…")
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { player.skip(-1) }) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Previous part") }
                 FilledIconButton(onClick = { player.togglePause() }) {

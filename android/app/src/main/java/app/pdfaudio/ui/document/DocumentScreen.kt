@@ -15,6 +15,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.DropdownMenuItem
@@ -57,6 +60,16 @@ fun DocumentScreen(vm: DocumentViewModel, onBack: () -> Unit, onPlayer: () -> Un
     val s by vm.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val snackbar = remember { SnackbarHostState() }
+    var confirmDelete by remember { mutableStateOf(false) }
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("Delete this document?") },
+            text = { Text("Removes it from the library with its generated audio. Your PDF file and exported audio files are kept.") },
+            confirmButton = { TextButton(onClick = { confirmDelete = false; vm.delete(onBack) }) { Text("Delete") } },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
+        )
+    }
     LaunchedEffect(s.message, s.error) {
         (s.message ?: s.error?.takeIf { !s.needsPassword })?.let { snackbar.showSnackbar(it); vm.clearMessages() }
     }
@@ -70,6 +83,9 @@ fun DocumentScreen(vm: DocumentViewModel, onBack: () -> Unit, onPlayer: () -> Un
             TopAppBar(
                 title = { Text(s.doc?.title ?: "") },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") } },
+                actions = {
+                    IconButton(onClick = { confirmDelete = true }) { Icon(Icons.Default.Delete, contentDescription = "Delete document") }
+                },
             )
         },
         snackbarHost = { SnackbarHost(snackbar) },

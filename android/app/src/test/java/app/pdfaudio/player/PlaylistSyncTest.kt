@@ -18,4 +18,12 @@ class PlaylistSyncTest {
 
     @Test fun unsortedInputHandled() =
         assertEquals(listOf("/a/0.wav", "/a/1.wav"), syncPlaylist(emptyList(), listOf(chunk(1, true), chunk(0, true))))
+
+    @Test fun failedWorkSurfacesError() {
+        val failed = androidx.work.WorkInfo(java.util.UUID.randomUUID(), androidx.work.WorkInfo.State.FAILED, emptySet(),
+            androidx.work.workDataOf(app.pdfaudio.audio.GenerationWorker.KEY_ERROR to "Disk full"))
+        val running = androidx.work.WorkInfo(java.util.UUID.randomUUID(), androidx.work.WorkInfo.State.RUNNING, emptySet())
+        assertEquals("Disk full", workError(listOf(failed)))
+        assertEquals(null, workError(listOf(running)))
+    }
 }

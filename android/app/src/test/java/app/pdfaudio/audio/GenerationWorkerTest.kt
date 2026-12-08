@@ -54,6 +54,7 @@ class GenerationWorkerTest {
 
     private val engine = FakeEngine()
     private var foregroundCalls = 0
+    private var refuseForeground = false
 
     private fun worker(text: String = List(10) { "Sentence $it is a full sentence of text." }.joinToString(" ")): GenerationWorker {
         val textFile = File(context.filesDir, "t-${UUID.randomUUID()}.txt").apply { writeText(text) }
@@ -66,6 +67,7 @@ class GenerationWorkerTest {
             .setForegroundUpdater(object : ForegroundUpdater {
                 override fun setForegroundAsync(c: Context, id: UUID, info: ForegroundInfo): ListenableFuture<Void> {
                     foregroundCalls++
+                    if (refuseForeground) throw IllegalStateException("ForegroundServiceStartNotAllowedException")
                     return done()
                 }
             })
@@ -141,5 +143,34 @@ class GenerationWorkerTest {
     fun progressNotificationUpdates() = runTest {
         worker().doWork()
         assertTrue(foregroundCalls >= 2)
+    }
+
+    @Test
+    fun foregroundRefusedStillCompletes() = runTest {
+        refuseForeground = true
+        assertEquals(ListenableWorker.Result.success(), worker().doWork())
+        assertTrue(db.chunkDao().list(jobId).all { it.done })
+    }
+
+    @Test
+    fun concurrentGenerationsAreSerialized() = runTest {
+        var active = 0
+        var maxActive = 0
+        val slow = object : TtsEngine {
+            override val kind = EngineKind.KOKORO
+            override suspend fun voices() = emptyList<Voice>()
+            override suspend fun synthesizeToWav(text: String, voice: Voice, out: File) {
+                active++; maxActive = maxOf(maxActive, active)
+                kotlinx.coroutines.delay(20)
+                WavWriter.write(FloatArray(10), 24_000, out)
+                active--
+            }
+        }
+        val text = File(context.filesDir, "c.txt").apply { writeText(List(6) { "Sentence $it here." }.joinToString(" ")) }
+        val jobs = listOf("a|v|0-0", "b|v|0-0").map { id ->
+            async { generateChunks(context, db.chunkDao(), id, text, voice, AppLanguage.EN, { _, _ -> slow to voice }) { _, _ -> } }
+        }
+        jobs.forEach { assertEquals(null, it.await()) }
+        assertEquals(1, maxActive)
     }
 }

@@ -35,7 +35,7 @@ import java.io.File
 class LibraryViewModelTest {
     private val context = ApplicationProvider.getApplicationContext<Context>()
     private val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).allowMainThreadQueries().build()
-    private val repo = DocumentRepository(context, db.documentDao(), PdfTextExtractor(context))
+    private val repo = DocumentRepository(context, db.documentDao(), PdfTextExtractor(context), db.chunkDao())
 
     @Before fun setUp() { Dispatchers.setMain(UnconfinedTestDispatcher()) }
     private val store = ViewModelStore()

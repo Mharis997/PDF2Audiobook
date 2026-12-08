@@ -52,8 +52,9 @@ class KokoroEngine(packDir: File, private val lang: AppLanguage) : TtsEngine {
         val sid = KokoroVoices.sid(voice.name)
         require(sid >= 0) { "Unknown Kokoro voice ${voice.id}" }
         val audio = synchronized(tts) { tts.generate(text, sid, 1.0f) }
-        if (audio.samples.isEmpty()) throw IOException("Kokoro produced no audio")
-        WavWriter.write(audio.samples, audio.sampleRate, out)
+        // Symbols-only or wrong-script text yields no audio; a short pause keeps one odd chunk from failing the book.
+        val rate = if (audio.sampleRate > 0) audio.sampleRate else tts.sampleRate()
+        WavWriter.write(if (audio.samples.isEmpty()) FloatArray(rate * 3 / 10) else audio.samples, rate, out)
     }
 
     override fun close() = tts.release()

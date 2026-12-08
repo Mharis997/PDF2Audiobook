@@ -29,6 +29,13 @@ class SettingsStore(private val store: DataStore<Preferences>) {
     val kokoroRtf: Flow<Float?> = store.data.map { it[rtfKey] }
     fun voiceFor(lang: AppLanguage): Flow<String?> = store.data.map { it[voiceKey(lang)] }
 
+    private fun positionKey(jobId: String) = stringPreferencesKey("pos_${jobId.hashCode()}")
+    /** Where listening stopped in a job: (chunk index, ms into it). */
+    fun position(jobId: String): Flow<Pair<Int, Long>?> = store.data.map { p ->
+        p[positionKey(jobId)]?.split(':')?.let { (c, ms) -> c.toInt() to ms.toLong() }
+    }
+    suspend fun savePosition(jobId: String, chunk: Int, ms: Long) = store.edit { it[positionKey(jobId)] = "$chunk:$ms" }
+
     suspend fun setSpeed(v: Float) = store.edit { it[speedKey] = v.coerceIn(0.5f, 3.0f) }
     suspend fun setPitch(v: Float) = store.edit { it[pitchKey] = v.coerceIn(0.5f, 2.0f) }
     suspend fun setStripHeaders(v: Boolean) = store.edit { it[stripHeadersKey] = v }

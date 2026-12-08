@@ -12,7 +12,7 @@ import java.io.IOException
 data class PageText(val index: Int, val text: String)
 
 class PdfPasswordRequired : Exception("PDF needs a password")
-class PdfUnreadable(cause: Throwable? = null) : Exception("PDF can't be read", cause)
+class PdfUnreadable(cause: Throwable? = null) : Exception("This file can't be read. It may have been moved or deleted.", cause)
 
 class PdfTextExtractor(private val context: Context) {
     init {
@@ -35,7 +35,11 @@ class PdfTextExtractor(private val context: Context) {
     }
 
     private fun open(uri: Uri, password: String?): PDDocument {
-        val input = context.contentResolver.openInputStream(uri) ?: throw PdfUnreadable()
+        val input = try {
+            context.contentResolver.openInputStream(uri)
+        } catch (e: Exception) { // FileNotFoundException, SecurityException (permission revoked)
+            throw PdfUnreadable(e)
+        } ?: throw PdfUnreadable()
         return try {
             input.use {
                 // Temp-file scratch keeps memory flat for very large files.
