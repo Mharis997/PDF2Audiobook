@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A page with a folded corner and a play triangle: "PDF you can listen to". Kept inside the 66dp safe zone. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#FFFFFF" android:pathData="M36,28h24l12,12v40h-36z" />
+    <path android:fillColor="#B9DCD8" android:pathData="M60,28v12h12z" />
+    <path android:fillColor="#1F5F5B" android:pathData="M48,47l15,9l-15,9z" />
+</vector>

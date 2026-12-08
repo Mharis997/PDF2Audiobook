@@ -142,7 +142,7 @@ fun progressNotification(context: Context, id: Int, title: String, done: Int, to
         nm.createNotificationChannel(NotificationChannel(CHANNEL, "Audio generation", NotificationManager.IMPORTANCE_LOW))
     }
     val notification = NotificationCompat.Builder(context, CHANNEL)
-        .setSmallIcon(android.R.drawable.stat_sys_download)
+        .setSmallIcon(app.pdfaudio.R.drawable.ic_stat_audio)
         .setContentTitle(title)
         .setContentText("Part $done of $total")
         .setProgress(total, done, false)
