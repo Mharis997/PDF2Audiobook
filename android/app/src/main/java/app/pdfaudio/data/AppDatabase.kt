@@ -19,3 +19,7 @@ abstract class AppDatabase : RoomDatabase() {
 
 fun jobId(docId: String, voiceId: String, range: IntRange): String = "$docId|$voiceId|${range.first}-${range.last}"
 fun summaryJobId(summaryId: String, voiceId: String): String = "sum:$summaryId|$voiceId"
+
+/** Cached extracted text for a document's page range (shared by Listen, Summarize and batch export). */
+fun textFileFor(dir: java.io.File, docId: String, range: IntRange, stripHeaders: Boolean) =
+    java.io.File(dir, "$docId-${range.first}-${range.last}-$stripHeaders.txt")

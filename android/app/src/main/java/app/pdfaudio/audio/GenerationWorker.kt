@@ -28,10 +28,7 @@ import kotlinx.coroutines.ensureActive
 import java.io.File
 import java.security.MessageDigest
 
-/**
- * Turns a text file into numbered WAV chunks. Resumable: finished chunks are skipped, and a chunk
- * only counts as done after its .tmp file is renamed, so a killed job never leaves a half file to play.
- */
+/** Background job wrapper around [generateChunks]. */
 class GenerationWorker(
     context: Context,
     params: WorkerParameters,
@@ -44,67 +41,11 @@ class GenerationWorker(
         val textFile = inputData.getString(KEY_TEXT_FILE)?.let(::File) ?: return Result.failure()
         val lang = inputData.getString(KEY_LANG)?.let(AppLanguage::fromTag)
         val voice = inputData.getString(KEY_VOICE_ID)?.let { voiceFromId(it, lang) } ?: return Result.failure()
-
-        val dir = audioDir(applicationContext, jobId).apply { mkdirs() }
-        dir.listFiles { f -> f.name.endsWith(".tmp") }?.forEach { it.delete() }
-
-        var list = chunks.list(jobId)
-        if (list.isEmpty()) {
-            if (!textFile.exists()) return Result.failure(workDataOf(KEY_ERROR to "Text is missing"))
-            val planned = ChunkPlanner.plan(SentenceSplitter.split(textFile.readText(), lang ?: AppLanguage.EN))
-            chunks.insertAll(planned.mapIndexed { i, t -> ChunkEntity(jobId, i, t, null, false) })
-            list = chunks.list(jobId)
+        val error = generateChunks(applicationContext, chunks, jobId, textFile, voice, lang, resolve) { done, total ->
+            if (done > 0) setProgress(workDataOf(KEY_DONE to done, KEY_TOTAL to total))
+            setForeground(progressNotification(applicationContext, jobId.hashCode(), "Creating audio", done, total))
         }
-        fun ChunkEntity.ready() = done && file != null && File(file).exists()
-        val total = list.size
-        var done = list.count { it.ready() }
-        if (done == total) return Result.success()
-
-        setForeground(foregroundInfo(done, total))
-        val (engine, effectiveVoice) = resolve(voice, lang)
-        for (chunk in list) {
-            if (chunk.ready()) continue
-            currentCoroutineContext().ensureActive()
-            val tmp = File(dir, "${chunk.index}.wav.tmp")
-            val out = File(dir, "${chunk.index}.wav")
-            try {
-                engine.synthesizeToWav(chunk.text, effectiveVoice, tmp)
-            } catch (e: CancellationException) {
-                tmp.delete()
-                throw e
-            } catch (e: Exception) {
-                tmp.delete()
-                return Result.failure(workDataOf(KEY_ERROR to (e.message ?: "Speech generation failed")))
-            }
-            out.delete()
-            if (!tmp.renameTo(out)) return Result.failure(workDataOf(KEY_ERROR to "Couldn't save audio"))
-            chunks.markDone(jobId, chunk.index, out.absolutePath)
-            done++
-            setProgress(workDataOf(KEY_DONE to done, KEY_TOTAL to total))
-            setForeground(foregroundInfo(done, total))
-        }
-        return Result.success()
-    }
-
-    private fun foregroundInfo(done: Int, total: Int): ForegroundInfo {
-        val nm = applicationContext.getSystemService(NotificationManager::class.java)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            nm.createNotificationChannel(NotificationChannel(CHANNEL, "Audio generation", NotificationManager.IMPORTANCE_LOW))
-        }
-        val notification = NotificationCompat.Builder(applicationContext, CHANNEL)
-            .setSmallIcon(android.R.drawable.stat_sys_download)
-            .setContentTitle("Creating audio")
-            .setContentText("Part $done of $total")
-            .setProgress(total, done, false)
-            .setOngoing(true)
-            .setSilent(true)
-            .build()
-        val notificationId = inputData.getString(KEY_JOB_ID).hashCode()
-        return when {
-            Build.VERSION.SDK_INT >= 35 -> ForegroundInfo(notificationId, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING)
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q -> ForegroundInfo(notificationId, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-            else -> ForegroundInfo(notificationId, notification)
-        }
+        return if (error == null) Result.success() else Result.failure(workDataOf(KEY_ERROR to error))
     }
 
     companion object {
@@ -115,7 +56,6 @@ class GenerationWorker(
         const val KEY_DONE = "done"
         const val KEY_TOTAL = "total"
         const val KEY_ERROR = "error"
-        private const val CHANNEL = "generation"
 
         fun input(jobId: String, textFile: File, voice: Voice, lang: AppLanguage?): Data = workDataOf(
             KEY_JOB_ID to jobId,
@@ -140,6 +80,83 @@ class GenerationWorker(
         }
     }
 }
+
+/**
+ * Creates every missing WAV chunk for [jobId]. Resumable: finished chunks are skipped, and a chunk only counts as
+ * done after its .tmp file is renamed. Returns null on success or a user-facing error. [onProgress] runs first with
+ * the starting count, then after each chunk.
+ */
+suspend fun generateChunks(
+    context: Context,
+    chunks: ChunkDao,
+    jobId: String,
+    textFile: File,
+    voice: Voice,
+    lang: AppLanguage?,
+    resolve: suspend (Voice, AppLanguage?) -> Pair<TtsEngine, Voice>,
+    onProgress: suspend (done: Int, total: Int) -> Unit,
+): String? {
+    val dir = GenerationWorker.audioDir(context, jobId).apply { mkdirs() }
+    dir.listFiles { f -> f.name.endsWith(".tmp") }?.forEach { it.delete() }
+
+    var list = chunks.list(jobId)
+    if (list.isEmpty()) {
+        if (!textFile.exists()) return "Text is missing"
+        val planned = ChunkPlanner.plan(SentenceSplitter.split(textFile.readText(), lang ?: AppLanguage.EN))
+        chunks.insertAll(planned.mapIndexed { i, t -> ChunkEntity(jobId, i, t, null, false) })
+        list = chunks.list(jobId)
+    }
+    fun ChunkEntity.ready() = done && file != null && File(file).exists()
+    val total = list.size
+    var done = list.count { it.ready() }
+    if (done == total) return null
+
+    onProgress(done, total)
+    val (engine, effectiveVoice) = resolve(voice, lang)
+    for (chunk in list) {
+        if (chunk.ready()) continue
+        currentCoroutineContext().ensureActive()
+        val tmp = File(dir, "${chunk.index}.wav.tmp")
+        val out = File(dir, "${chunk.index}.wav")
+        try {
+            engine.synthesizeToWav(chunk.text, effectiveVoice, tmp)
+        } catch (e: CancellationException) {
+            tmp.delete()
+            throw e
+        } catch (e: Exception) {
+            tmp.delete()
+            return e.message ?: "Speech generation failed"
+        }
+        out.delete()
+        if (!tmp.renameTo(out)) return "Couldn't save audio"
+        chunks.markDone(jobId, chunk.index, out.absolutePath)
+        done++
+        onProgress(done, total)
+    }
+    return null
+}
+
+fun progressNotification(context: Context, id: Int, title: String, done: Int, total: Int): ForegroundInfo {
+    val nm = context.getSystemService(NotificationManager::class.java)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        nm.createNotificationChannel(NotificationChannel(CHANNEL, "Audio generation", NotificationManager.IMPORTANCE_LOW))
+    }
+    val notification = NotificationCompat.Builder(context, CHANNEL)
+        .setSmallIcon(android.R.drawable.stat_sys_download)
+        .setContentTitle(title)
+        .setContentText("Part $done of $total")
+        .setProgress(total, done, false)
+        .setOngoing(true)
+        .setSilent(true)
+        .build()
+    return when {
+        Build.VERSION.SDK_INT >= 35 -> ForegroundInfo(id, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING)
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q -> ForegroundInfo(id, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        else -> ForegroundInfo(id, notification)
+    }
+}
+
+private const val CHANNEL = "generation"
 
 /** Starts (or keeps running) generation for [jobId]; safe to call repeatedly. */
 fun enqueueGeneration(context: Context, jobId: String, textFile: File, voice: Voice, lang: AppLanguage?) {

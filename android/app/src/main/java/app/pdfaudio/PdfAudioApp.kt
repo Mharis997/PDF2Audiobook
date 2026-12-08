@@ -6,6 +6,7 @@ import androidx.work.Configuration
 import androidx.work.ListenableWorker
 import androidx.work.WorkerFactory
 import androidx.work.WorkerParameters
+import app.pdfaudio.audio.BatchExportWorker
 import app.pdfaudio.audio.GenerationWorker
 import app.pdfaudio.tts.resolveEngine
 
@@ -25,6 +26,7 @@ class PdfAudioApp : Application(), Configuration.Provider {
                     GenerationWorker::class.java.name -> GenerationWorker(appContext, workerParameters, container.db.chunkDao()) { voice, _ ->
                         resolveEngine(voice, container.engines, container.systemTts)
                     }
+                    BatchExportWorker::class.java.name -> BatchExportWorker(appContext, workerParameters) { container.exportDocument(it) }
                     else -> null
                 }
         }).build()

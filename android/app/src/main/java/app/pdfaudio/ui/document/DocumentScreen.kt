@@ -53,7 +53,7 @@ import app.pdfaudio.ui.voiceLabel
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun DocumentScreen(vm: DocumentViewModel, onBack: () -> Unit, onPlayer: () -> Unit) {
+fun DocumentScreen(vm: DocumentViewModel, onBack: () -> Unit, onPlayer: () -> Unit, onSummarize: (IntRange) -> Unit) {
     val s by vm.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val snackbar = remember { SnackbarHostState() }
@@ -127,6 +127,11 @@ fun DocumentScreen(vm: DocumentViewModel, onBack: () -> Unit, onPlayer: () -> Un
                 enabled = s.selectedVoice != null && s.reading == null,
                 modifier = Modifier.fillMaxWidth(),
             ) { Text("Export audio file") }
+            OutlinedButton(
+                onClick = { vm.listenReady { onSummarize(s.pageRange) } },
+                enabled = s.reading == null && !s.needsPassword && s.doc != null,
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("Summarize") }
         }
     }
 }

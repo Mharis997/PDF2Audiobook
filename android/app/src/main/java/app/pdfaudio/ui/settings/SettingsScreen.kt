@@ -33,6 +33,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.pdfaudio.billing.BillingRepository
 import app.pdfaudio.data.SettingsStore
 import app.pdfaudio.data.entities.SummaryLength
 import app.pdfaudio.tts.PackState
@@ -41,7 +42,7 @@ import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(settings: SettingsStore, voicePack: VoicePackManager, onBack: () -> Unit) {
+fun SettingsScreen(settings: SettingsStore, voicePack: VoicePackManager, billing: BillingRepository, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     val pack by voicePack.state.collectAsStateWithLifecycle()
     val strip by settings.stripHeaders.collectAsStateWithLifecycle(true)
@@ -61,6 +62,8 @@ fun SettingsScreen(settings: SettingsStore, voicePack: VoicePackManager, onBack:
             Modifier.padding(padding).padding(16.dp).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
+            ProSection(billing)
+            HorizontalDivider()
             Text("Natural voices", style = MaterialTheme.typography.titleMedium)
             when (val p = pack) {
                 PackState.NotInstalled -> {

@@ -4,7 +4,20 @@ import android.content.Context
 import androidx.datastore.preferences.preferencesDataStore
 import androidx.room.Room
 import app.pdfaudio.audio.Exporter
+import android.net.Uri
+import app.pdfaudio.audio.GenerationWorker
+import app.pdfaudio.audio.enqueueBatchExport
 import app.pdfaudio.audio.enqueueGeneration
+import app.pdfaudio.audio.generateChunks
+import app.pdfaudio.billing.BillingRepository
+import app.pdfaudio.billing.PRO_PRODUCT_ID
+import app.pdfaudio.data.jobId
+import app.pdfaudio.data.textFileFor
+import app.pdfaudio.lang.AppLanguage
+import app.pdfaudio.tts.Voice
+import app.pdfaudio.tts.resolveEngine
+import app.pdfaudio.ui.summary.SummaryInput
+import app.pdfaudio.ui.summary.SummaryViewModel
 import app.pdfaudio.lang.MlKitLanguageDetector
 import app.pdfaudio.ocr.MlKitOcrEngine
 import app.pdfaudio.pdf.DocumentReader
@@ -60,6 +73,61 @@ class AppContainer(context: Context) {
     }
     val reader by lazy { DocumentReader(extractor, PageRasterizer(appContext)::render, MlKitOcrEngine(), MlKitLanguageDetector()) }
 
+    private val textDir get() = File(appContext.filesDir, "text")
+
+    val billing by lazy {
+        BillingRepository(appContext) { token ->
+            (firebaseCall(appContext, "verifyPurchase", mapOf("purchaseToken" to token, "productId" to PRO_PRODUCT_ID)) as? Map<*, *>)?.get("pro") == true
+        }
+    }
+
+    /** The user's saved voice for [lang], else the first voice the selected engine offers. */
+    suspend fun defaultVoice(lang: AppLanguage?): Voice? {
+        lang?.let { settings.voiceFor(it).first() }?.let { GenerationWorker.voiceFromId(it, lang) }?.let { return it }
+        val voices = withContext(Dispatchers.Default) { engines.engineFor(lang) }.first.voices()
+        return voices.firstOrNull { lang == null || it.language == lang } ?: voices.firstOrNull()
+    }
+
+    fun startBatchExport(docIds: List<String>) = enqueueBatchExport(appContext, docIds)
+
+    /** Batch export of one document: read all pages → default voice → generate → export. */
+    suspend fun exportDocument(docId: String) {
+        val doc = db.documentDao().get(docId) ?: error("Document not found")
+        val range = 0..maxOf(0, doc.pageCount - 1)
+        val strip = settings.stripHeaders.first()
+        val textFile = textFileFor(textDir, docId, range, strip)
+        var lang = doc.language?.let(AppLanguage::fromTag)
+        if (!textFile.exists()) {
+            val result = withContext(Dispatchers.Default) { reader.read(Uri.parse(doc.uri), range, null, strip) }
+            withContext(Dispatchers.IO) { textDir.mkdirs(); textFile.writeText(result.text) }
+            db.documentDao().setLanguage(docId, result.language?.tag)
+            lang = result.language
+        }
+        val voice = defaultVoice(lang) ?: error("No voice available")
+        val job = jobId(docId, voice.id, range)
+        generateChunks(appContext, db.chunkDao(), job, textFile, voice, lang, { v, _ -> resolveEngine(v, engines, systemTts) }) { _, _ -> }
+            ?.let { error(it) }
+        exporter.export(job, doc.title, settings.speed.first(), settings.pitch.first()) {}
+    }
+
+    fun summaryViewModel(docId: String, range: IntRange) = SummaryViewModel(
+        docId = docId,
+        loadInput = {
+            withContext(Dispatchers.IO) {
+                val doc = db.documentDao().get(docId) ?: return@withContext null
+                val file = textFileFor(textDir, docId, range, settings.stripHeaders.first())
+                if (file.exists()) SummaryInput(doc.title, file.readText(), doc.language?.let(AppLanguage::fromTag)) else null
+            }
+        },
+        summarizer = summarizer,
+        settings = settings,
+        voiceFor = ::defaultVoice,
+        textDir = textDir,
+        enqueue = { id, file, voice, lang -> enqueueGeneration(appContext, id, file, voice, lang) },
+        play = player::play,
+        report = { id, reason -> firebaseCall(appContext, "reportSummary", mapOf("summaryId" to id, "reason" to reason)) },
+    )
+
     fun documentViewModel(docId: String) = DocumentViewModel(
         docId = docId,
         docs = db.documentDao(),
@@ -67,7 +135,7 @@ class AppContainer(context: Context) {
         countPages = extractor::pageCount,
         engineFor = { withContext(Dispatchers.Default) { engines.engineFor(it) } },
         settings = settings,
-        textDir = File(appContext.filesDir, "text"),
+        textDir = textDir,
         enqueue = { id, file, voice, lang -> enqueueGeneration(appContext, id, file, voice, lang) },
         play = player::play,
         export = { id, title -> exporter.export(id, title, settings.speed.first(), settings.pitch.first()) {} },

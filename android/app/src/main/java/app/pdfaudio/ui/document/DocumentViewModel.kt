@@ -8,6 +8,7 @@ import app.pdfaudio.data.SettingsStore
 import app.pdfaudio.data.daos.DocumentDao
 import app.pdfaudio.data.entities.DocumentEntity
 import app.pdfaudio.data.jobId
+import app.pdfaudio.data.textFileFor
 import app.pdfaudio.lang.AppLanguage
 import app.pdfaudio.pdf.PdfPasswordRequired
 import app.pdfaudio.pdf.ReadResult
@@ -104,6 +105,11 @@ class DocumentViewModel(
         }
     }
 
+    /** Makes sure the selected pages' text is cached (the summary screen reads it), then continues. */
+    fun listenReady(then: () -> Unit) {
+        viewModelScope.launch { if (ensureText(_state.value.pageRange) != null) then() }
+    }
+
     fun clearMessages() = _state.update { it.copy(message = null, error = null) }
 
     private fun withVoiceAndText(then: suspend (String, File) -> Unit) {
@@ -120,7 +126,7 @@ class DocumentViewModel(
     private suspend fun ensureText(range: IntRange): File? {
         val doc = _state.value.doc ?: return null
         val strip = settings.stripHeaders.first()
-        val file = File(textDir, "$docId-${range.first}-${range.last}-$strip.txt")
+        val file = textFileFor(textDir, docId, range, strip)
         if (file.exists()) return file
         _state.update { it.copy(reading = 0f, error = null) }
         return try {

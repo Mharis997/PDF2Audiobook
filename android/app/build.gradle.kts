@@ -70,6 +70,7 @@ dependencies {
     implementation(libs.media3.session)
     implementation(libs.media3.transformer)
     implementation(libs.mlkit.genai.summarization)
+    implementation(libs.billing.ktx)
     implementation(platform(libs.firebase.bom))
     implementation(libs.firebase.functions)
     implementation(libs.firebase.auth)

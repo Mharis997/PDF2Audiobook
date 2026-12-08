@@ -37,8 +37,14 @@ class SummaryRouter(
 
     private suspend fun save(docHash: String, length: SummaryLength, lang: AppLanguage, ok: SummaryOutcome.Ok): SummaryOutcome.Ok {
         summaries.insert(
-            SummaryEntity(ok.remoteId ?: "local-$docHash-${length.name}-${lang.tag}", docHash, length, lang.tag, ok.text, ok.source, ok.remoteId, System.currentTimeMillis())
+            SummaryEntity(summaryKey(ok.remoteId, docHash, length, lang), docHash, length, lang.tag, ok.text, ok.source, ok.remoteId, System.currentTimeMillis())
         )
         return ok
+    }
+
+    companion object {
+        /** Stable id: the server's id for cloud summaries, a local one for on-device ones. */
+        fun summaryKey(remoteId: String?, docHash: String, length: SummaryLength, lang: AppLanguage) =
+            remoteId ?: "local-$docHash-${length.name}-${lang.tag}"
     }
 }
